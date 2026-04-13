@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EcoLedger | Carbon Credit Dashboard</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Load Socket.IO Client (Kept for structure, but fluctuation is local via setInterval) -->
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        /* --- GLASS PANEL BACKGROUND --- */
+        body { 
+            font-family: 'Inter', sans-serif; 
+            /* Vibrant gradient background to make the glass effect pop */
+            background: linear-gradient(135deg, #4c1d95 0%, #16a34a 100%); 
+            min-height: 100vh;
+            background-attachment: fixed;
+            color: #1f2937; /* Ensure main body text is dark */
+        }
+        
+        /* --- GLASS MORPHISM EFFECT CLASS --- */
+        .glass-panel {
+            /* Core Glassmorphism properties */
+            background: rgba(255, 255, 255, 0.15); /* Semi-transparent white */
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3); /* Darker shadow for contrast */
+            backdrop-filter: blur(12px); /* Strong blur effect */
+            -webkit-backdrop-filter: blur(12px); 
+            border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, 0.3); /* Subtle white border */
+        }
+        
+        /* Utility for quick coloring based on the design */
+        .color-green-700 { color: #15803d; }
+        .color-blue-700 { color: #1d4ed8; }
+        .color-orange-700 { color: #c2410c; }
+        
+        /* Dynamic transition for live price updates */
+        .price-up { color: #15803d; transition: all 0.5s ease; } 
+        .price-down { color: #dc2626; transition: all 0.5s ease; } 
+        .price-neutral { color: #c2410c; } 
+        
+        /* CSS Keyframe for real-time list entry */
+        @keyframes fadeInSlide {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .activity-new { animation: fadeInSlide 0.5s ease-out; background-color: #f0fdf4; }
+        
+        /* CSS Keyframe for live fluctuation pulse */
+        @keyframes pricePulse {
+            0% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.02); opacity: 0.8; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .price-pulse { animation: pricePulse 0.5s ease-in-out; }
+
+        .modal-tab-content { display: none; }
+        .modal-tab-content.active { display: block; }
+
+        /* Custom Styles for the Attractive Admin/Auth Modal */
+        /* Note: Tabs are modified to be transparent/light text to fit the glass panel */
+        .modal-tab-button {
+            @apply px-4 py-2 text-sm font-semibold rounded-lg transition duration-200 flex items-center justify-center shadow-none;
+        }
+        .modal-tab-button:not(.active) {
+            @apply text-white/70 hover:bg-white/10;
+        }
+        .modal-tab-button.active-login {
+            @apply bg-indigo-600/80 text-white shadow-lg shadow-indigo-400/30 hover:bg-indigo-700/90;
+        }
+        .modal-tab-button.active-register {
+            @apply bg-teal-600/80 text-white shadow-lg shadow-teal-400/30 hover:bg-teal-700/90;
+        }
+        .modal-tab-button.active-admin {
+            @apply bg-green-600/80 text-white shadow-lg shadow-green-400/30 hover:bg-green-700/90;
+        }
+
+        /* Style for inputs within the glass panel */
+        .glass-input {
+            @apply bg-white/10 text-white placeholder-white/70 border-white/30 focus:border-white focus:ring-white;
+        }
+
+    </style>
+</head>
+<body class="p-4 sm:p-8 min-h-screen">
+
+    <!-- Main Container -->
+    <div class="max-w-6xl mx-auto">
+        
+        <!-- Header (Always visible) -->
+        <header class="flex justify-between items-center py-4 px-2 mb-8 bg-white/90 backdrop-blur-sm rounded-xl shadow-md sticky top-4 z-30">
+            <h1 onclick="switchPage('dashboard')" class="text-3xl font-bold color-green-700 flex items-center cursor-pointer hover:opacity-80 transition">
+                <i data-lucide="leaf" class="w-7 h-7 mr-2"></i>EcoLedger
+            </h1>
+            
+            <!-- USER/ADMIN PANEL AND AUTH STATUS/NAVIGATION -->
+            <div class="flex items-center space-x-4">
+                <div id="auth-status" class="flex items-center text-sm text-gray-600">
+                    <!-- Auth status/Navigation links injected here -->
+                </div>
+                <!-- Single button to access the combined panel -->
+                <button onclick="showAuthAdminModal(isLoggedIn ? 'admin' : 'login')" class="px-4 py-2 bg-indigo-600 text-white font-semibold rounded-lg shadow-md hover:bg-indigo-700 transition flex items-center text-sm">
+                    <i data-lucide="shield-check" class="w-4 h-4 mr-2"></i> Control Panel
+                </button>
+            </div>
+        </header>
+
+        <!-- 1. Dashboard View (The only main view now) -->
+        <div id="dashboard-view" class="view-section">
+            <h2 class="text-3xl font-bold text-white mb-8 px-2 border-l-4 border-green-300 pl-4">
+                Carbon Credit Dashboard
+            </h2>
+            <!-- Top Row: Statistics Cards -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                <div class="bg-white p-6 rounded-xl shadow-lg border-t-4 border-green-600">
+                    <h3 class="text-lg font-semibold text-gray-500 mb-4">Available Credits ($tCO2e)</h3>
+                    <!-- Updated ID for easier access in JS -->
+                    <p id="available-credits-display" class="text-5xl font-extrabold color-green-700">1,450.75</p>
+                    <div class="flex justify-between items-center mt-4 text-sm">
+                        <span class="flex items-center text-green-600 font-medium">
+                            <i data-lucide="trending-up" class="w-4 h-4 mr-1"></i> +3.2% Last Month
+                        </span>
+                        <a href="#" class="text-gray-500 hover:text-green-600 font-medium">View Details</a>
+                    </div>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-lg border-t-4 border-blue-600">
+                    <h3 class="text-lg font-semibold text-gray-500 mb-4">Credits Retired (Lifetime)</h3>
+                    <p id="credits-retired-display" class="text-5xl font-extrabold color-blue-700">8,920.00</p>
+                    <div class="flex justify-between items-center mt-4 text-sm">
+                        <span class="text-blue-600 font-medium">
+                            Total Impact: 8.9k trees
+                        </span>
+                        <a href="#" class="text-gray-500 hover:text-blue-600 font-medium">See Impact</a>
+                    </div>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-lg border-t-4 border-orange-600">
+                    <h3 class="text-lg font-semibold text-gray-500 mb-4">Estimated Portfolio Value (USD)</h3>
+                    <p id="portfolio-value-display" class="text-5xl font-extrabold price-neutral">$43,500.25</p>
+                    <div class="flex justify-between items-center mt-4 text-sm">
+                        <!-- ID updated to portfolio-change -->
+                        <span id="portfolio-change" class="flex items-center text-red-600 font-medium">
+                            <i data-lucide="trending-down" class="w-4 h-4 mr-1"></i> -1.5% 24h Change
+                        </span>
+                        <a href="#" class="text-gray-500 hover:text-orange-600 font-medium">Market</a>
+                    </div>
+                </div>
+            </div>
+            <!-- Bottom Row: Quick Actions and Recent Activity -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div class="lg:col-span-1 bg-white p-6 rounded-xl shadow-lg">
+                    <h3 class="text-xl font-bold text-gray-800 mb-6">Quick Actions</h3>
+                    <div class="space-y-4">
+                        <!-- UPDATED BUTTON HANDLERS -->
+                        <button onclick="openTransactionModal('buy')" class="w-full py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 transition flex items-center justify-center">
+                            <i data-lucide="plus" class="w-5 h-5 mr-2"></i> Buy New Credits
+                        </button>
+                        <button onclick="openTransactionModal('sell')" class="w-full py-3 bg-teal-500 text-white font-semibold rounded-lg shadow-md hover:bg-teal-600 transition flex items-center justify-center">
+                            <i data-lucide="minus" class="w-5 h-5 mr-2"></i> Sell Credits
+                        </button>
+                        <button onclick="openTransactionModal('retire')" class="w-full py-3 bg-red-500 text-white font-semibold rounded-lg shadow-md hover:bg-red-600 transition flex items-center justify-center">
+                            <i data-lucide="trash-2" class="w-5 h-5 mr-2"></i> Retire Credits
+                        </button>
+                    </div>
+                    <p class="text-xs text-gray-500 mt-4 pt-4 border-t border-gray-100 text-center">
+                        The simplest way to achieve net-zero is by retiring verified credits.
+                    </p>
+                </div>
+                <div class="lg:col-span-2 bg-white p-6 rounded-xl shadow-lg">
+                    <h3 class="text-xl font-bold text-gray-800 mb-6">Recent Activity</h3>
+                    <ul id="recent-activity-list" class="space-y-4">
+                        <!-- Activities will be injected here -->
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- --- Modals (Fixed position) --- -->
+
+    <!-- Notification Modal (Replaces alert()) -->
+    <div id="notification-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-xl p-6 w-full max-w-sm shadow-2xl animate-in fade-in zoom-in duration-300">
+            <h3 id="notification-title" class="text-xl font-bold mb-3 text-gray-800">Notification</h3>
+            <p id="notification-message" class="text-gray-600 mb-4"></p>
+            <button onclick="hideNotification()" class="w-full py-2 bg-green-500 text-white font-semibold rounded-lg hover:bg-green-600 transition">Close</button>
+        </div>
+    </div>
+
+    <!-- Transaction Modal (NEW) -->
+    <div id="transaction-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-xl p-8 w-full max-w-md shadow-2xl animate-in fade-in duration-300">
+            <div class="flex justify-between items-center mb-6 border-b pb-3">
+                <h3 id="transaction-title" class="text-2xl font-bold text-gray-800 flex items-center">
+                    <i id="transaction-icon" data-lucide="hand-coins" class="w-6 h-6 mr-2 text-green-600"></i> Transaction
+                </h3>
+                <button onclick="hideTransactionModal()" class="text-gray-400 hover:text-gray-600">
+                    <i data-lucide="x" class="w-6 h-6"></i>
+                </button>
+            </div>
+
+            <p id="transaction-description" class="text-sm text-gray-600 mb-4">
+                Enter the amount of carbon credits ($tCO2e) you wish to proceed with.
+            </p>
+
+            <div class="mb-4">
+                <label for="transaction-amount" id="transaction-label" class="block text-sm font-medium text-gray-700 mb-2">
+                    Amount of Credits to Buy (tCO2e)
+                </label>
+                <input type="number" id="transaction-amount" min="0.01" step="0.01" placeholder="e.g., 50.00" 
+                        class="w-full p-3 border border-gray-300 rounded-lg text-lg focus:ring-green-500 focus:border-green-500">
+                <p class="mt-2 text-sm text-gray-500">Current Price: <span id="current-price-display">--</span> per tCO2e</p>
+            </div>
+            
+            <!-- Calculated Total Value Display -->
+            <div id="transaction-total-container" class="mb-6 p-3 bg-gray-100 rounded-lg flex justify-between items-center font-semibold text-lg">
+                <span id="transaction-total-label">Estimated Total Cost:</span>
+                <span id="transaction-total-value" class="text-gray-800">$0.00</span>
+            </div>
+            
+            <input type="hidden" id="transaction-type">
+            
+            <button id="transaction-confirm-btn" onclick="handleTransaction()" 
+                    class="w-full py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 transition flex items-center justify-center">
+                    Confirm Buy
+            </button>
+        </div>
+    </div>
+
+
+    <!-- Combined Auth & Admin Panel Modal (GLASS MORPHISM REDESIGN) -->
+    <div id="auth-admin-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4 z-50">
+        <!-- APPLY GLASS EFFECT TO THE MAIN MODAL CONTAINER -->
+        <div class="glass-panel p-6 w-full max-w-lg shadow-2xl animate-in fade-in duration-300">
+            <div class="flex justify-between items-center mb-6 border-b border-white/40 pb-3">
+                <h3 class="text-2xl font-extrabold text-white flex items-center">
+                    <i data-lucide="key-round" class="w-6 h-6 mr-3 text-white"></i> Access & Controls
+                </h3>
+                <button onclick="hideAuthAdminModal()" class="text-white/70 hover:text-white transition">
+                    <i data-lucide="x" class="w-6 h-6"></i>
+                </button>
+            </div>
+            
+            <!-- TABS FOR LOGIN / REGISTER / ADMIN TOOLS -->
+            <div id="modal-tabs" class="flex mb-8 p-1 bg-white/10 rounded-xl space-x-1">
+                <!-- Tabs are styled in CSS to ensure white text/icons for contrast -->
+                <button id="tab-login" onclick="switchModalTab('login')" class="modal-tab-button" data-lucide="log-in">
+                    <i data-lucide="log-in" class="w-4 h-4 mr-2"></i> Login
+                </button>
+                <button id="tab-register" onclick="switchModalTab('register')" class="modal-tab-button" data-lucide="user-plus">
+                    <i data-lucide="user-plus" class="w-4 h-4 mr-2"></i> Register
+                </button>
+                <button id="tab-admin" onclick="switchModalTab('admin')" class="modal-tab-button" data-lucide="tool">
+                    <i data-lucide="wrench" class="w-4 h-4 mr-2"></i> Admin Tools
+                </button>
+            </div>
+
+            <!-- 1. Login Form Tab (GLASS) -->
+            <div id="modal-login-tab" class="modal-tab-content p-4 bg-white/10 rounded-xl border border-white/20">
+                <h4 class="text-xl font-bold text-white mb-4 border-b border-white/20 pb-2">Sign In to Your Account</h4>
+                <div class="space-y-4">
+                    <input type="email" id="login-email" value="user@mock.com" placeholder="Email Address" 
+                            class="w-full p-3 rounded-lg text-sm transition duration-200 glass-input">
+                    <input type="password" id="login-password" value="password123" placeholder="Password" 
+                            class="w-full p-3 rounded-lg text-sm transition duration-200 glass-input">
+                </div>
+                <button onclick="mockLoginFromForm()" class="mt-6 w-full py-3 bg-indigo-600 text-white font-bold rounded-lg shadow-lg shadow-indigo-400/50 hover:bg-indigo-700 transition transform hover:-translate-y-0.5">
+                    Secure Sign In
+                </button>
+                <p class="text-center mt-4 text-sm text-white/80">
+                    Don't have an account? 
+                    <a href="#" onclick="switchModalTab('register')" class="text-white hover:underline font-semibold">Register Now</a>
+                </p>
+            </div>
+
+            <!-- 2. Register Form Tab (GLASS) -->
+            <div id="modal-register-tab" class="modal-tab-content p-4 bg-white/10 rounded-xl border border-white/20">
+                <h4 class="text-xl font-bold text-white mb-4 border-b border-white/20 pb-2">Create Your EcoLedger Account</h4>
+                <div class="space-y-3">
+                    <input type="text" id="register-name" placeholder="Full Name" 
+                            class="w-full p-3 rounded-lg text-sm transition duration-200 glass-input">
+                    <input type="email" id="register-email" placeholder="Email Address" 
+                            class="w-full p-3 rounded-lg text-sm transition duration-200 glass-input">
+                    <input type="password" id="register-password" placeholder="Choose Password" 
+                            class="w-full p-3 rounded-lg text-sm transition duration-200 glass-input">
+                </div>
+                
+                <!-- Verification: I'm not a robot -->
+                <div class="flex items-center bg-white/10 p-3 rounded-lg border border-white/20 my-4">
+                    <input type="checkbox" id="register-robot-check" class="h-5 w-5 text-teal-400 border-white/50 rounded focus:ring-teal-500">
+                    <label for="register-robot-check" class="ml-3 text-white font-medium text-sm">
+                        I'm not a robot 
+                    </label>
+                </div>
+
+                <button onclick="mockRegister()" class="w-full py-3 bg-teal-600 text-white font-bold rounded-lg shadow-lg shadow-teal-400/50 hover:bg-teal-700 transition transform hover:-translate-y-0.5">
+                    Complete Registration
+                </button>
+                <p class="text-center mt-4 text-sm text-white/80">
+                    Already registered? 
+                    <a href="#" onclick="switchModalTab('login')" class="text-white hover:underline font-semibold">Login Here</a>
+                </p>
+            </div>
+
+            <!-- 3. Admin/Simulation Tab (GLASS) -->
+            <div id="modal-admin-tab" class="modal-tab-content p-4 bg-white/10 rounded-xl border border-white/20">
+                <h4 class="text-xl font-bold text-white mb-4 border-b border-white/20 pb-2">Simulation Tools</h4>
+                <p class="text-sm text-white/80 mb-6">Use these tools to remotely trigger events on the server, testing the live response of the dashboard.</p>
+
+                <!-- Fluctuation Control Card -->
+                <div class="mb-5 p-5 border border-white/20 rounded-xl bg-white/10 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between transition hover:shadow-xl">
+                    <div class="mb-3 sm:mb-0">
+                        <h5 class="font-bold text-orange-300 flex items-center mb-1">
+                            <i data-lucide="bar-chart-2" class="w-5 h-5 mr-2"></i> Market Fluctuation
+                        </h5>
+                        <p class="text-xs text-white/70">Force an immediate, random price change to test live portfolio updates.</p>
+                    </div>
+                    <button onclick="triggerManualPriceUpdate()" class="px-5 py-2.5 text-sm whitespace-nowrap bg-orange-500 text-white font-semibold rounded-lg shadow-md hover:bg-orange-600 transition transform hover:scale-[1.03]">
+                        TRIGGER PRICE CHANGE
+                    </button>
+                </div>
+
+                <!-- Activity Control Card -->
+                <div class="p-5 border border-white/20 rounded-xl bg-white/10 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between transition hover:shadow-xl">
+                    <div class="mb-3 sm:mb-0">
+                        <h5 class="font-bold text-blue-300 flex items-center mb-1">
+                            <i data-lucide="package-check" class="w-5 h-5 mr-2"></i> New Project Verification
+                        </h5>
+                        <p class="text-xs text-white/70">Simulate a large influx of new, verified carbon credits into the market.</p>
+                    </div>
+                    <button onclick="simulateProjectUpdate()" class="px-5 py-2.5 text-sm whitespace-nowrap bg-blue-600 text-white font-semibold rounded-lg shadow-md hover:bg-blue-700 transition transform hover:scale-[1.03]">
+                        SIMULATE NEW CREDITS
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Firebase Imports (Required for structure) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Mock initialization required by rules, but we'll use in-script JS for auth state
+        if (typeof __firebase_config !== 'undefined') {
+            const firebaseConfig = JSON.parse(__firebase_config);
+            const app = initializeApp(firebaseConfig);
+            window.db = getFirestore(app);
+            window.auth = getAuth(app);
+        } else {
+            console.log("Firebase config not available. Proceeding with mock data.");
+        }
+    </script>
+
+
+    <script>
+        // Initialize Lucide Icons
+        lucide.createIcons();
+        
+        // The backend server URL (Mocked for single-file operation)
+        const BACKEND_URL = 'http://localhost:4000'; 
+        const socket = {
+            emit: (event, data) => console.log(`[Socket Mock] Emitting ${event}:`, data),
+            on: (event, callback) => {
+                // Mock listening to a 'connect' event for initial setup
+                if (event === 'connect') {
+                    // Simulate a delay before the 'server' sends initial data
+                    setTimeout(() => callback(), 100); 
+                }
+                // All other real-time updates are handled by setInterval locally
+            }
+        };
+
+        // --- Client-Side State ---
+        let currentUserId = "CL987654"; 
+        let isLoggedIn = false; // Default to logged out
+        let loggedInUsername = null;
+        let registeredUsers = { 'user@mock.com': { password: 'password123', name: 'Mock User' } }; // Mock in-memory user database
+
+        let availableCredits = 1450.75;
+        let retiredCredits = 8920.00;
+        let lastKnownPrice = 43.50; // Initial price, will be updated immediately by simulation
+
+        let transactionAmountInput = null; 
+        const fluctuationInterval = 5000; // 5 seconds
+
+        // --- Utility Functions ---
+
+        /** Utility function to format numbers with 2 decimal places and thousands separators. */
+        const formatNumber = (num) => num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        
+        /** Utility function to format currency with a dollar sign. */
+        const formatCurrency = (num) => `$${formatNumber(num)}`;
+
+
+        function showNotification(title, message) {
+            document.getElementById('notification-title').textContent = title;
+            document.getElementById('notification-message').textContent = message;
+            document.getElementById('notification-modal').classList.remove('hidden');
+            document.getElementById('notification-modal').classList.add('flex');
+        }
+
+        function hideNotification() {
+            document.getElementById('notification-modal').classList.add('hidden');
+            document.getElementById('notification-modal').classList.remove('flex');
+        }
+        
+        /**
+         * Adds a new activity item to the Recent Activity list.
+         * @param {object} activity - {type, icon, iconClass, description, amount, amountClass}
+         */
+        function addActivity(activity) {
+            const list = document.getElementById('recent-activity-list');
+            const listItem = document.createElement('li');
+            listItem.className = 'flex items-center justify-between p-3 rounded-xl border border-gray-100 shadow-sm transition hover:shadow-md activity-new';
+            
+            // Limit activity list to 6 items (keeps the list clean)
+            if (list.children.length >= 6) {
+                list.removeChild(list.lastChild);
+            }
+            
+            listItem.innerHTML = `
+                <div class="flex items-center">
+                    <div class="p-2 rounded-full ${activity.iconClass} mr-4">
+                        <i data-lucide="${activity.icon}" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <p class="font-semibold text-gray-800">${activity.type}</p>
+                        <p class="text-xs text-gray-500">${activity.description}</p>
+                    </div>
+                </div>
+                <span class="font-bold text-sm ${activity.amountClass}">${activity.amount}</span>
+            `;
+            
+            list.prepend(listItem);
+            lucide.createIcons();
+        }
+
+        /**
+         * Simulates a large influx of new, verified carbon credits.
+         */
+        function simulateProjectUpdate() {
+            const newCredits = Math.floor(Math.random() * 500 + 100); // 100 to 600 credits
+            availableCredits += newCredits;
+            updateAllDisplays();
+            
+            const newActivity = { 
+                type: 'Project Verified', icon: 'leaf', iconClass: 'bg-green-50 text-green-600', 
+                description: 'Large Project Batch Added to Supply', 
+                amount: `+${newCredits.toFixed(2)} tCO2e`, 
+                amountClass: 'text-green-600',
+            };
+            addActivity(newActivity);
+            showNotification('New Credits Influx', `A new batch of ${newCredits.toFixed(2)} credits from a verified project has been added!`);
+            hideAuthAdminModal(); // Close admin modal after action
+        }
+        
+        function updateAllDisplays() {
+             // Use formatNumber for proper thousands separation and two decimals
+             document.getElementById('available-credits-display').textContent = formatNumber(availableCredits);
+             document.getElementById('credits-retired-display').textContent = formatNumber(retiredCredits);
+             
+             // Recalculate portfolio value based on latest credit price
+             handleLivePriceUpdate({ 
+                 price: lastKnownPrice, 
+                 change: 0.00 // Neutral change on display refresh
+             });
+        }
+
+
+        // --- Live Fluctuation Logic (Core Request) ---
+
+        /**
+         * Handles the market price change, recalculating portfolio value and updating UI.
+         * @param {object} data - Contains the new 'price' and 'change' amount.
+         */
+        function handleLivePriceUpdate(data) {
+            const newPrice = data.price;
+            const priceChange = data.change; 
+
+            const portfolioDisplayEl = document.getElementById('portfolio-value-display');
+            const portfolioChangeEl = document.getElementById('portfolio-change');
+
+            // 1. Update global price
+            const oldPrice = lastKnownPrice;
+            lastKnownPrice = newPrice;
+            
+            // 2. Recalculate and update the portfolio value
+            const newPortfolioValue = availableCredits * newPrice;
+            portfolioDisplayEl.textContent = formatCurrency(newPortfolioValue);
+            document.getElementById('current-price-display').textContent = formatCurrency(newPrice);
+
+            // 3. Determine change percentage and direction
+            const changePercent = (Math.abs(newPrice - oldPrice) / oldPrice) * 100;
+            const changeText = `${newPrice > oldPrice ? '+' : ''}${newPrice - oldPrice > 0 ? (newPrice - oldPrice).toFixed(2) : (newPrice - oldPrice).toFixed(2)} (${changePercent.toFixed(1)}%)`;
+            
+            let colorClass = 'text-gray-500';
+            let icon = 'bar-chart-2';
+
+            // Reset classes
+            portfolioDisplayEl.classList.remove('price-up', 'price-down', 'price-neutral', 'price-pulse');
+            portfolioChangeEl.classList.remove('text-green-600', 'text-red-600', 'text-gray-500');
+
+            if (newPrice > oldPrice) {
+                colorClass = 'text-green-600';
+                icon = 'trending-up';
+                portfolioDisplayEl.classList.add('price-up');
+            } else if (newPrice < oldPrice) {
+                colorClass = 'text-red-600';
+                icon = 'trending-down';
+                portfolioDisplayEl.classList.add('price-down');
+            } else {
+                colorClass = 'text-gray-500';
+                icon = 'bar-chart-2';
+                portfolioDisplayEl.classList.add('price-neutral');
+            }
+            
+            portfolioChangeEl.className = `flex items-center ${colorClass} font-medium`;
+            portfolioChangeEl.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 mr-1"></i> ${changeText} 24h Change`;
+            
+            // 4. Trigger Pulse Animation
+            portfolioDisplayEl.classList.add('price-pulse');
+            // Remove pulse class after animation
+            setTimeout(() => {
+                portfolioDisplayEl.classList.remove('price-pulse');
+                lucide.createIcons(); // Re-render icons only once the class is removed to avoid animation interruption
+            }, 600);
+        }
+
+        /**
+         * Simulates a random price fluctuation every 5 seconds. (The core user request)
+         */
+        function simulateMarketFluctuation() {
+            // Fluctuation factor: up to +/- 0.5%
+            const maxFluctuation = 0.005; 
+            const changeFactor = (Math.random() * maxFluctuation * 2) - maxFluctuation;
+            const priceChangeAmount = lastKnownPrice * changeFactor;
+            
+            const newPrice = Math.max(1.00, lastKnownPrice + priceChangeAmount); // Ensure price doesn't go below $1.00
+            
+            // Update the display immediately
+            handleLivePriceUpdate({
+                price: newPrice,
+                change: priceChangeAmount // The change amount is used for the display calculation
+            });
+        }
+        
+        /** Allows the admin button to manually trigger the fluctuation */
+        function triggerManualPriceUpdate() {
+             simulateMarketFluctuation();
+             hideAuthAdminModal(); // Close admin modal after action
+             showNotification('Manual Price Triggered', 'Portfolio value has been updated based on the latest simulated market data.');
+        }
+
+
+        // --- Modal/Tab Management ---
+        function switchModalTab(tabName) {
+            const tabs = ['login', 'register', 'admin'];
+            
+            tabs.forEach(tab => {
+                const content = document.getElementById(`modal-${tab}-tab`);
+                const button = document.getElementById(`tab-${tab}`);
+                
+                // Clear previous active states
+                button.classList.remove('active-login', 'active-register', 'active-admin');
+                button.classList.add('text-white/70', 'hover:bg-white/10', 'shadow-none');
+
+                if (content && button) {
+                    if (tab === tabName) {
+                        content.classList.add('active');
+                        button.classList.add(`active-${tab}`);
+                        button.classList.remove('text-white/70', 'hover:bg-white/10');
+                    } else {
+                        content.classList.remove('active');
+                    }
+                }
+            });
+            
+            // Hide admin tab if not logged in
+            const adminTabButton = document.getElementById('tab-admin');
+            if (adminTabButton) {
+                 if (isLoggedIn) {
+                    adminTabButton.classList.remove('hidden');
+                } else {
+                    adminTabButton.classList.add('hidden');
+                    if (tabName === 'admin') switchModalTab('login');
+                }
+            }
+            lucide.createIcons();
+        }
+
+        function showAuthAdminModal(defaultTab = 'login') {
+            document.getElementById('auth-admin-modal').classList.remove('hidden');
+            document.getElementById('auth-admin-modal').classList.add('flex');
+            switchModalTab(defaultTab);
+        }
+
+        function hideAuthAdminModal() {
+            document.getElementById('auth-admin-modal').classList.add('hidden');
+            document.getElementById('auth-admin-modal').classList.remove('flex');
+        }
+
+        // --- Auth Functions (Mocked) ---
+        function updateAuthStatus(user) {
+            const statusEl = document.getElementById('auth-status');
+            statusEl.innerHTML = '';
+            
+            if (user) {
+                isLoggedIn = true;
+                loggedInUsername = user.name;
+                statusEl.innerHTML = `
+                    <p class="mr-4 text-gray-700 text-sm">Welcome, <span class="font-bold text-green-700">${user.name.split(' ')[0]}</span></p>
+                    <button onclick="mockLogout()" class="text-sm text-red-600 hover:text-red-800 font-semibold transition">
+                        Log Out
+                    </button>
+                `;
+            } else {
+                isLoggedIn = false;
+                loggedInUsername = null;
+                statusEl.innerHTML = `
+                    <p class="text-sm text-gray-500">Guest User</p>
+                `;
+            }
+            // Ensure the admin tab visibility is updated after auth status changes
+            switchModalTab(isLoggedIn ? 'admin' : 'login'); 
+            lucide.createIcons();
+        }
+
+        function mockLoginFromForm() {
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-password').value;
+            
+            if (registeredUsers[email] && registeredUsers[email].password === password) {
+                updateAuthStatus(registeredUsers[email]);
+                showNotification('Login Successful', `Welcome back, ${registeredUsers[email].name}!`);
+                hideAuthAdminModal();
+            } else {
+                showNotification('Login Failed', 'Invalid email or password.');
+            }
+        }
+        
+        function mockRegister() {
+             const name = document.getElementById('register-name').value;
+             const email = document.getElementById('register-email').value;
+             const password = document.getElementById('register-password').value;
+             const robotCheck = document.getElementById('register-robot-check').checked;
+
+             if (!name || !email || !password) {
+                 showNotification('Registration Error', 'Please fill in all fields.');
+                 return;
+             }
+             if (!robotCheck) {
+                 showNotification('Registration Error', 'Please confirm you are not a robot.');
+                 return;
+             }
+
+             if (registeredUsers[email]) {
+                 showNotification('Registration Failed', 'This email is already registered.');
+                 return;
+             }
+
+             registeredUsers[email] = { name, password, email };
+             updateAuthStatus(registeredUsers[email]);
+             showNotification('Registration Complete', `Account created! Welcome, ${name}.`);
+             hideAuthAdminModal();
+        }
+
+        function mockLogout() {
+            updateAuthStatus(null);
+            showNotification('Logged Out', 'You have been securely logged out.');
+        }
+
+        // --- Transaction Modal Functions ---
+        
+        /** Calculates and updates the dollar value in the transaction modal. */
+        function updateTransactionValue() {
+            if (!transactionAmountInput) return;
+
+            const type = document.getElementById('transaction-type').value;
+            const amount = parseFloat(transactionAmountInput.value);
+            // Calculation must use the current live price
+            const totalValue = isNaN(amount) || amount <= 0 ? 0 : amount * lastKnownPrice; 
+
+            const totalLabelEl = document.getElementById('transaction-total-label');
+            const totalValueEl = document.getElementById('transaction-total-value');
+            
+            // Update label and color based on transaction type
+            totalValueEl.classList.remove('text-green-600', 'text-orange-600', 'text-red-600', 'text-gray-800', 'text-blue-600');
+
+            if (type === 'buy') {
+                totalLabelEl.textContent = 'Estimated Total Cost:';
+                totalValueEl.classList.add('text-red-600');
+            } else if (type === 'sell') {
+                totalLabelEl.textContent = 'Estimated Proceeds:';
+                totalValueEl.classList.add('text-green-600');
+            } else if (type === 'retire') {
+                totalLabelEl.textContent = 'Non-monetary Impact Value:'; // Changed to reflect retirement impact
+                totalValueEl.classList.add('text-blue-600');
+            } else {
+                totalLabelEl.textContent = 'Total Value:';
+                totalValueEl.classList.add('text-gray-800');
+            }
+            
+            // Format for display
+            totalValueEl.textContent = formatCurrency(totalValue);
+        }
+
+
+        function openTransactionModal(type) {
+            if (!isLoggedIn) {
+                showNotification('Access Denied', 'Please log in or register to perform transactions.');
+                showAuthAdminModal('login');
+                return;
+            }
+
+            const titleMap = {
+                buy: { title: 'Buy New Credits', icon: 'plus-circle', color: 'text-green-600', buttonClass: 'bg-green-600 hover:bg-green-700', label: 'Amount to Buy (tCO2e)' },
+                sell: { title: 'Sell Credits', icon: 'minus-circle', color: 'text-teal-600', buttonClass: 'bg-teal-600 hover:bg-teal-700', label: 'Amount to Sell (tCO2e)' },
+                retire: { title: 'Retire Credits', icon: 'trash-2', color: 'text-red-600', buttonClass: 'bg-red-600 hover:bg-red-700', label: 'Amount to Retire (tCO2e)' }
+            };
+
+            const config = titleMap[type];
+
+            if (!config) return;
+
+            // Update modal content
+            document.getElementById('transaction-title').textContent = config.title;
+            document.getElementById('transaction-icon').setAttribute('data-lucide', config.icon);
+            document.getElementById('transaction-icon').className = `w-6 h-6 mr-2 ${config.color}`;
+            document.getElementById('transaction-label').textContent = config.label;
+            document.getElementById('transaction-confirm-btn').textContent = `Confirm ${config.title.split(' ')[0]}`;
+            document.getElementById('transaction-confirm-btn').className = `w-full py-3 text-white font-semibold rounded-lg shadow-md transition flex items-center justify-center ${config.buttonClass}`;
+            document.getElementById('transaction-type').value = type;
+            document.getElementById('transaction-amount').value = ''; // Clear previous input
+            document.getElementById('current-price-display').textContent = formatCurrency(lastKnownPrice);
+            
+            // Set up input element reference and listener for real-time calculation
+            transactionAmountInput = document.getElementById('transaction-amount');
+            transactionAmountInput.oninput = updateTransactionValue;
+            
+            // Initial update when modal opens
+            updateTransactionValue(); 
+
+            // Show modal
+            document.getElementById('transaction-modal').classList.remove('hidden');
+            document.getElementById('transaction-modal').classList.add('flex');
+            lucide.createIcons();
+        }
+
+        function hideTransactionModal() {
+            document.getElementById('transaction-modal').classList.add('hidden');
+            document.getElementById('transaction-modal').classList.remove('flex');
+        }
+
+        /**
+         * Core logic to handle buy, sell, and retire transactions.
+         */
+        function handleTransaction() {
+            const type = document.getElementById('transaction-type').value;
+            const amountInput = document.getElementById('transaction-amount').value;
+            const amount = parseFloat(amountInput);
+            
+            const totalValue = amount * lastKnownPrice; // Calculate total value
+
+            if (isNaN(amount) || amount <= 0) {
+                showNotification('Invalid Amount', 'Please enter a valid amount greater than zero.');
+                return;
+            }
+
+            let newActivity = {};
+            let successMessage = '';
+
+            switch (type) {
+                case 'buy':
+                    availableCredits += amount;
+                    successMessage = `Successfully purchased ${amount.toFixed(2)} tCO2e for ${formatCurrency(totalValue)}!`;
+                    newActivity = { 
+                        type: 'Purchase', icon: 'chevrons-up', iconClass: 'bg-green-50 text-green-600', 
+                        description: `Bought ${amount.toFixed(2)} credits at ${formatCurrency(lastKnownPrice)}`, 
+                        amount: `+${amount.toFixed(2)} tCO2e`, 
+                        amountClass: 'text-green-600',
+                    };
+                    break;
+                case 'sell':
+                    if (availableCredits < amount) {
+                        showNotification('Insufficient Credits', `You only have ${availableCredits.toFixed(2)} credits available to sell.`);
+                        return;
+                    }
+                    availableCredits -= amount;
+                    successMessage = `Successfully sold ${amount.toFixed(2)} tCO2e, receiving ${formatCurrency(totalValue)}.`;
+                    newActivity = { 
+                        type: 'Sale', icon: 'chevrons-down', iconClass: 'bg-teal-50 text-teal-600', 
+                        description: `Sold ${amount.toFixed(2)} credits at ${formatCurrency(lastKnownPrice)}`, 
+                        amount: `-${amount.toFixed(2)} tCO2e`, 
+                        amountClass: 'text-red-600',
+                    };
+                    break;
+                case 'retire':
+                    if (availableCredits < amount) {
+                        showNotification('Insufficient Credits', `You only have ${availableCredits.toFixed(2)} credits available to retire.`);
+                        return;
+                    }
+                    availableCredits -= amount;
+                    retiredCredits += amount;
+                    successMessage = `Successfully retired ${amount.toFixed(2)} tCO2e. Thank you for your impact!`;
+                    newActivity = { 
+                        type: 'Retirement', icon: 'trash-2', iconClass: 'bg-red-50 text-red-600', 
+                        description: `Retired ${amount.toFixed(2)} credits for impact`, 
+                        amount: `-${amount.toFixed(2)} tCO2e`, 
+                        amountClass: 'text-red-600',
+                    };
+                    break;
+                default:
+                    showNotification('Error', 'Unknown transaction type.');
+                    return;
+            }
+
+            // Update UI and show confirmation
+            updateAllDisplays();
+            addActivity(newActivity);
+            hideTransactionModal();
+            showNotification('Transaction Complete', successMessage);
+        }
+
+
+        // --- Initialization ---
+
+        // Auto-login a mock user on start
+        updateAuthStatus(registeredUsers['user@mock.com']);
+
+        // Start the 5-second fluctuation loop on window load
+        window.onload = function() {
+            // Run the initial setup and fluctuation immediately
+            updateAllDisplays();
+            simulateMarketFluctuation(); 
+            // Set the interval for continuous fluctuation every 5000ms
+            setInterval(simulateMarketFluctuation, fluctuationInterval);
+        };
+    </script>
+</body>
+</html>
